@@ -1,0 +1,16 @@
+# Every build and runtime tool, pinned; exact versions and checksums live in mise.lock.
+# Not here: Homebrew's espeak-ng and ffmpeg (see INSTALL.md), and the Android SDK
+# packages, which `make sdk` installs into the SDK below at the versions in the Makefile.
+[tools]
+python = "3.12"        # pyproject.toml: tizerk/hal9000 needs 3.12, torch lags newer releases
+uv = "0.14.0"
+java = "21"            # Android Gradle Plugin 9 runs on JDK 21
+gradle = "9.9.4"       # same as android/gradle/wrapper; the wrapper is what builds
+android-sdk = "24.0"   # Android command-line tools (sdkmanager); sets ANDROID_HOME
+
+[env]
+# uv uses mise's Python and never downloads its own
+UV_PYTHON_PREFERENCE = "only-system"
+UV_PYTHON_DOWNLOADS = "never"
+# adb, from the platform-tools that `make sdk` installs into mise's ANDROID_HOME
+_.path = { path = ["{{ env.ANDROID_HOME }}/platform-tools"], tools = true }  # after the tools set ANDROID_HOME
