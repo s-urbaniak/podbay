@@ -27,6 +27,14 @@ MISE_EXEC_AUTO_INSTALL=0 mise exec -- uv sync
 .venv/bin/hal install
 ```
 
+Use `uv sync` for the Python environment. Podbay uses the model layers from the
+`styletts2` package and defines their dependencies in `pyproject.toml`. Its default
+wrapper requires an older Hugging Face client.
+
+`hal setup` caches the pinned [Hal voice](https://huggingface.co/tizerk/hal9000)
+and Whisper through Hugging Face, installs NLTK's English tokenizer data, and
+downloads Piper. The StyleTTS voice loads offline after setup.
+
 With `~/bin` on your `PATH`, check that Hal speaks on the Mac.
 
 ```sh
@@ -229,7 +237,7 @@ adb uninstall dev.podbay                       # the phone app
 rm -rf ~/.local/share/podbay ~/.local/state/podbay ~/.config/podbay ~/Library/Caches/podbay
 ```
 
-The Whisper model stays in the Hugging Face cache (`~/.cache/huggingface`), and the
+The StyleTTS and Whisper models stay in the Hugging Face cache (`~/.cache/huggingface`), and the
 tools in mise's directory (`mise prune` removes unused ones).
 
 ## Recording a demo

@@ -20,6 +20,18 @@ tortoise-tts (`tortoise/utils/text.py`). Changes: string quoting only.
 - tizerk/hal9000, https://github.com/tizerk/hal9000, Copyright (c) 2025 Jay Joo, MIT License
   ([LICENSES/MIT-tizerk-hal9000.txt](LICENSES/MIT-tizerk-hal9000.txt))
 
+### `src/podbay/styletts.py` and `src/podbay/hal9000.npy`
+
+The inference routine is adapted from [tizerk/hal9000 at 189f710](https://github.com/tizerk/hal9000/tree/189f7106754b9a26db08de35b09b98e5cb50f032/src/StyleTTS),
+Copyright (c) 2025 Jay Joo, [MIT License](LICENSES/MIT-tizerk-hal9000.txt).
+Podbay uses the [StyleTTS 2 Python package](https://pypi.org/project/styletts2/0.1.6/)
+for the model layers and sampler.
+
+The profile contains the 256 float32 values produced by that revision's
+`msinference.compute_style` on `voices/hal9000.wav`, using the
+[pinned checkpoint](https://huggingface.co/tizerk/hal9000/tree/af632e4f083e1434cc7ff145799547fe12ad3d63).
+It was computed on MPS and saved with `numpy.save` as a single row.
+
 ### The lens design: `android/app/src/main/kotlin/dev/podbay/LensView.kt`
 
 The eye's look follows Simon Lepel's "HAL 9000 in pure CSS/LESS",
@@ -39,7 +51,7 @@ Gradle, https://gradle.org, Apache License 2.0.
 
 | What | From | Licence stated by its authors |
 |---|---|---|
-| StyleTTS 2 Hal voice: code, weights, style reference | https://github.com/tizerk/hal9000, https://huggingface.co/tizerk/hal9000 | MIT |
+| StyleTTS 2 Hal voice weights and configuration | https://huggingface.co/tizerk/hal9000 | MIT |
 | Piper Hal voice | https://huggingface.co/campwill/HAL-9000-Piper-TTS | Apache 2.0 |
 | Whisper large-v3-turbo (MLX conversion) | https://huggingface.co/mlx-community/whisper-large-v3-turbo, after OpenAI's Whisper | MIT (OpenAI Whisper) |
 

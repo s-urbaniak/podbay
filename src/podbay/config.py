@@ -16,10 +16,6 @@ DAEMON_STOPPED = STATE / "daemon.stopped"
 CONFIG_FILE = CONFIG_DIR / "config.env"
 TOKEN_FILE = CONFIG_DIR / "token"
 
-STYLETTS_SRC = DATA / "hal9000/src"
-STYLETTS_PTH = STYLETTS_SRC / "StyleTTS/Models/hal9000.pth"
-STYLETTS_REPO = "https://github.com/tizerk/hal9000"
-STYLETTS_PTH_URL = "https://huggingface.co/tizerk/hal9000/resolve/main/hal9000.pth?download=true"
 PIPER_MODEL = DATA / "piper/hal.onnx"
 PIPER_URL = "https://huggingface.co/campwill/HAL-9000-Piper-TTS/resolve/main"
 

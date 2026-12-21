@@ -8,7 +8,6 @@ import hashlib
 import logging
 import os
 import subprocess
-import sys
 
 import numpy as np
 
@@ -59,27 +58,10 @@ class Voice:
     def _load_styletts(self) -> None:
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
         import torch
-        import nltk
-        if not config.STYLETTS_PTH.exists():
-            raise FileNotFoundError(f"{config.STYLETTS_PTH} missing: run `hal setup`")
-        for pkg in ("punkt", "punkt_tab"):
-            nltk.download(pkg, quiet=True)
+        from . import styletts
         device = os.environ.get("HAL_DEVICE") or ("mps" if torch.backends.mps.is_available() else "cpu")
-        sys.path.insert(0, str(config.STYLETTS_SRC))
-        from StyleTTS import msinference
-        # tizerk only picks cuda/cpu; its functions read this global at call time
-        msinference.device = device
-        for key in msinference.model:
-            msinference.model[key].to(device)
-        style = msinference.compute_style(str(config.STYLETTS_SRC / "StyleTTS/voices/hal9000.wav"))
-        steps = int(config.settings()["STYLETTS_STEPS"])
-
-        def infer(text: str) -> np.ndarray:
-            wav = msinference.inference(text, style, alpha=0.3, beta=0.7,
-                                        diffusion_steps=steps, embedding_scale=1)
-            return np.asarray(wav, dtype=np.float32)
-
-        self._infer, self.engine = infer, "styletts"
+        self._infer = styletts.load(device, int(config.settings()["STYLETTS_STEPS"]))
+        self.engine = "styletts"
         log.info("StyleTTS loaded on %s", device)
 
     def _load_piper(self) -> None:
@@ -101,16 +83,11 @@ class Voice:
         if not self.loaded:
             return
         self._infer = None
+        gc.collect()
         if self.engine == "styletts":
-            for name in [m for m in sys.modules if m == "StyleTTS" or m.startswith("StyleTTS.")]:
-                del sys.modules[name]
-            if str(config.STYLETTS_SRC) in sys.path:
-                sys.path.remove(str(config.STYLETTS_SRC))
-            gc.collect()
             import torch
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
-        gc.collect()
         log.info("%s unloaded", self.engine)
         self.engine = None
 

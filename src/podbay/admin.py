@@ -40,15 +40,19 @@ def _fetch(url: str, dest: Path) -> None:
 def setup(args) -> None:
     if not shutil.which("espeak-ng"):
         sys.exit("install espeak-ng first: brew install espeak-ng")
-    if not (config.DATA / "hal9000").exists():
-        _run("git", "clone", "-q", config.STYLETTS_REPO, config.DATA / "hal9000")
-    _fetch(config.STYLETTS_PTH_URL, config.STYLETTS_PTH)
+    import nltk
+    from huggingface_hub import snapshot_download
+    from . import styletts
+
+    print("+ fetch", styletts.REPO)
+    styletts.model_files(local_files_only=False)
+    if not nltk.tokenize.punkt_model_available():
+        nltk.download("punkt_tab", raise_on_error=True)
     for name in ("hal.onnx", "hal.onnx.json"):
         _fetch(f"{config.PIPER_URL}/{name}", config.PIPER_MODEL.parent / name)
-    from huggingface_hub import snapshot_download
     print("+ fetch", config.settings()["HAL_STT_MODEL"])
     snapshot_download(config.settings()["HAL_STT_MODEL"])
-    print("models ready in", config.DATA)
+    print("models ready")
 
 
 @contextmanager

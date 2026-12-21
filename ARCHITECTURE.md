@@ -110,6 +110,8 @@ podbay/
 │   ├── config.py             paths, defaults, config.env + environment overrides (stdlib only)
 │   ├── daemon.py             `hal serve`: queue, routing, lifecycles, phone events
 │   ├── voice.py              StyleTTS 2 / Piper, chunking, the sentence cache
+│   ├── styletts.py           pinned Hub files and StyleTTS 2 inference
+│   ├── hal9000.npy           precomputed timbre and prosody reference
 │   ├── ears.py               Whisper via MLX, the "is this speech at all" filter
 │   ├── phone.py              PhoneLink (TCP server, frames), Bonjour advertisement, AdbWatcher
 │   ├── textsplit.py          sentence chunker (from tizerk/hal9000, after tortoise-tts)
@@ -295,9 +297,16 @@ flowchart LR
     W --> PCM
 ```
 
-- **Engine.** StyleTTS 2 with the tizerk/hal9000 voice and style reference, on the Mac GPU
+- **Engine.** StyleTTS 2 with the tizerk/hal9000 voice on the Mac GPU
   (`mps`, or `$HAL_DEVICE`). If StyleTTS fails to load, the daemon falls back to Piper (a
   HAL-9000 Piper voice) automatically; `HAL_ENGINE=piper` picks it outright.
+- **Voice loading.** `hal setup` downloads `config.yml` and `hal9000.pth` from the
+  same pinned Hugging Face revision. The daemon reads them from the Hub cache
+  with `local_files_only=True`. The checkpoint contains all six inference networks.
+  Podbay ships the 256 reference values derived from the original recording.
+  It uses the PyPI `styletts2` model classes and diffusion sampler with eSpeak and
+  NLTK for pronunciation. The dependency metadata in `pyproject.toml` limits
+  the package to the libraries those modules import.
 - **Chunking.** `textsplit.split_and_recombine_text` cuts at sentence boundaries into
   chunks of about 200 characters (at most 300), respecting quotes. The first sentence is
   split off on its own so that speech starts as soon as possible.
@@ -769,8 +778,8 @@ Android Studio's default SDK in `~/Library/Android/sdk`.
 | Path | Contents |
 |---|---|
 | `~/.local/state/podbay/` | `hal.sock`, `daemon.log`, `daemon.lock` |
-| `~/.local/share/podbay/` | `hal9000/` (StyleTTS checkout and weights), `piper/` |
-| `~/.cache/huggingface/` | the Whisper model (Hugging Face cache) |
+| `~/.local/share/podbay/` | `piper/` (fallback voice) |
+| `~/.cache/huggingface/` | StyleTTS weights and configuration, Whisper model (default Hub cache) |
 | `~/Library/Caches/podbay/` | rendered sentences (`<sha256>.pcm`) |
 | `~/.config/podbay/` | `config.env`, `token` |
 | `~/Library/LaunchAgents/local.podbay.plist` | the LaunchAgent |
@@ -801,8 +810,8 @@ flowchart LR
   this project.
 - **The Android SDK lives inside mise's install directory**, separate from any Android
   Studio SDK. The mise plugin adds `platform-tools` to `PATH` after `make sdk` installs it.
-- **The models are not pinned by hash**: `hal setup` clones tizerk/hal9000 and downloads
-  the voice weights, the Piper voice and the Whisper model from Hugging Face.
+- **Model revisions.** `styletts.py` pins the tizerk/hal9000 revision used to generate
+  the bundled profile. Piper and Whisper follow their default Hugging Face revisions.
 
 ---
 

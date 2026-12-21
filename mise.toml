@@ -2,7 +2,7 @@
 # Not here: Homebrew's espeak-ng and ffmpeg (see INSTALL.md), and the Android SDK
 # packages, which `make sdk` installs into the SDK below at the versions in the Makefile.
 [tools]
-python = "3.12"        # pyproject.toml: tizerk/hal9000 needs 3.12, torch lags newer releases
+python = "3.12"        # matches pyproject.toml
 uv = "0.14.0"
 java = "21"            # Android Gradle Plugin 9 runs on JDK 21
 gradle = "9.9.4"       # same as android/gradle/wrapper; the wrapper is what builds

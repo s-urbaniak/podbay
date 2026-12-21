@@ -4,14 +4,14 @@ version = "0.1.0"
 description = "Hal on a phone: a lazy-loading voice daemon and CLI for agent sessions"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]
-requires-python = ">=3.12,<3.13"  # tizerk/hal9000 needs 3.12 (nested f-strings); torch lags newer Pythons
+requires-python = ">=3.12,<3.13"
 dependencies = [
   "numpy",
   "soundfile",
   "scipy",
   # StyleTTS 2 (tizerk/hal9000) runtime
-  "torch", "torchaudio", "librosa", "phonemizer", "nltk", "munch", "einops", "einops-exts",
-  "transformers", "pyyaml", "tqdm", "setuptools<81",
+  "styletts2==0.1.6", "torch", "phonemizer", "nltk", "munch", "transformers", "pyyaml",
+  "huggingface-hub", "setuptools<81",
   # fallback voice
   "piper-tts",
   # speech recognition
@@ -20,6 +20,16 @@ dependencies = [
 
 [project.scripts]
 hal = "podbay.cli:main"
+
+# Only the model layers and sampler are used. The high-level TTS wrapper
+# requires an old Hub client (<0.20), LangChain and a different phonemizer.
+[[tool.uv.dependency-metadata]]
+name = "styletts2"
+version = "0.1.6"
+requires-dist = [
+  "torch", "torchaudio", "numpy", "munch", "pyyaml", "einops", "einops-exts",
+  "tqdm", "typing-extensions", "transformers",
+]
 
 [build-system]
 requires = ["hatchling"]
