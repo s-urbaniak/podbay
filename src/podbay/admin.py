@@ -1,4 +1,6 @@
 """hal setup | install | uninstall | pair."""
+from contextlib import contextmanager
+import fcntl
 import os
 import plistlib
 import secrets
@@ -12,6 +14,8 @@ from . import config
 
 REPO = Path(__file__).resolve().parents[2]
 PLIST = Path.home() / f"Library/LaunchAgents/{config.LAUNCHD_LABEL}.plist"
+DOMAIN = f"gui/{os.getuid()}"
+JOB = f"{DOMAIN}/{config.LAUNCHD_LABEL}"
 BIN_LINK = Path.home() / "bin/hal"
 # Claude Code reads ~/.claude/skills; Codex, Gemini CLI, OpenCode and Copilot CLI read ~/.agents/skills
 SKILL_LINKS = (Path.home() / ".claude/skills/hal", Path.home() / ".agents/skills/hal")
@@ -47,8 +51,41 @@ def setup(args) -> None:
     print("models ready in", config.DATA)
 
 
-def install(args) -> None:
+@contextmanager
+def daemon_lifecycle():
     config.STATE.mkdir(parents=True, exist_ok=True)
+    with (config.STATE / "lifecycle.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _agent_loaded() -> bool:
+    if not shutil.which("launchctl"):
+        return False
+    result = subprocess.run(["launchctl", "print", JOB], capture_output=True)
+    return result.returncode == 0
+
+
+def load_agent(*, resume: bool = False) -> None:
+    if PLIST.exists() and not _agent_loaded():
+        if resume:
+            _run("launchctl", "enable", JOB)
+        _run("launchctl", "bootstrap", DOMAIN, PLIST)
+
+
+def unload_agent() -> None:
+    if not _agent_loaded():
+        return
+    _run("launchctl", "bootout", JOB)
+    # bootout can return before launchd finishes removing the job.
+    deadline = time.monotonic() + 5
+    while _agent_loaded():
+        if time.monotonic() >= deadline:
+            sys.exit("hal: the LaunchAgent is still loaded")
+        time.sleep(0.1)
+
+
+def install(args) -> None:
     hal = Path(sys.executable).parent / "hal"
     env = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "PYTHONUNBUFFERED": "1"}
     if ESPEAK_LIB.exists():
@@ -65,32 +102,28 @@ def install(args) -> None:
         "StandardErrorPath": str(config.LOG),
         "ProcessType": "Interactive",
     }
-    PLIST.parent.mkdir(parents=True, exist_ok=True)
-    PLIST.write_bytes(plistlib.dumps(plist))
-    domain = f"gui/{os.getuid()}"
-    _run("launchctl", "bootout", f"{domain}/{config.LAUNCHD_LABEL}", check=False, capture_output=True)
-    # bootout returns before the old job is gone; bootstrap fails with 5 (I/O error) until it is
-    for _ in range(20):
-        if subprocess.run(["launchctl", "print", f"{domain}/{config.LAUNCHD_LABEL}"],
-                          capture_output=True).returncode != 0:
-            break
-        time.sleep(0.25)
-    _run("launchctl", "bootstrap", domain, PLIST)
-    for link, target in ((BIN_LINK, hal), *((l, REPO / "skill/hal") for l in SKILL_LINKS)):
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(target)
-        print(f"{link} -> {target}")
+    with daemon_lifecycle():
+        unload_agent()
+        PLIST.parent.mkdir(parents=True, exist_ok=True)
+        PLIST.write_bytes(plistlib.dumps(plist))
+        if not config.DAEMON_STOPPED.exists():
+            load_agent()
+        for link, target in ((BIN_LINK, hal), *((l, REPO / "skill/hal") for l in SKILL_LINKS)):
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.symlink_to(target)
+            print(f"{link} -> {target}")
     print("installed; `hal status` to check")
 
 
 def uninstall(args) -> None:
-    _run("launchctl", "bootout", f"gui/{os.getuid()}/{config.LAUNCHD_LABEL}", check=False)
-    for p in (PLIST, BIN_LINK, *SKILL_LINKS):
-        if p.is_symlink() or p.exists():
-            p.unlink()
-            print("removed", p)
+    with daemon_lifecycle():
+        unload_agent()
+        for p in (PLIST, BIN_LINK, *SKILL_LINKS):
+            if p.is_symlink() or p.exists():
+                p.unlink()
+                print("removed", p)
 
 
 def pair(args) -> None:

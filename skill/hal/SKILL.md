@@ -24,7 +24,7 @@ hal say "text"                # blocks until the phone has played it
 hal say --bg "text"           # returns once queued; keep working meanwhile
 echo "long text" | hal say    # stdin
 hal say --interrupt "text"    # cut off current speech and clear the queue first
-hal stop                      # silence Hal
+hal silence                   # stop playback and clear the queue
 ```
 
 - Every call has a session name, by default the current directory name. Keep it the

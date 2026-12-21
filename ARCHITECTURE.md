@@ -149,8 +149,10 @@ only in the daemon.
 | `hal listen [--timeout N] [--session S]` | wait for one unprompted utterance routed to this session | the transcript on stdout |
 | `hal render IN.txt OUT.wav …` | render to WAV files, no playback (shares the cache with `say`) | the output paths |
 | `hal warm` | start loading the voice in the background | at once |
-| `hal stop` | clear the queue and cut off current speech | at once |
-| `hal status` | daemon, models, phone, queue, floor, listeners (doesn't start a daemon) | JSON |
+| `hal silence` (alias `hal stop`) | clear the queue and cut off current speech | at once |
+| `hal daemon start` | resume automatic startup and bring the daemon online | once the daemon responds |
+| `hal daemon stop` | shut down the daemon and pause automatic startup | once the daemon exits |
+| `hal status` | show daemon, models, phone, queue, floor, and listeners | JSON or a stopped status |
 | `hal serve [--launchd]` | run the daemon (launchd does this) | |
 | `hal setup / install / uninstall / pair [--fresh] [--serial S]` | administration, see [INSTALL.md](INSTALL.md) | |
 
@@ -171,6 +173,8 @@ spoken replies go ([section 10](#10-who-hears-what-routing-and-the-floor)).
 installed: launchd owns the socket and starts `hal serve` on the first connection. Without
 the LaunchAgent (a fresh checkout, a CI box), the CLI spawns `python -m podbay serve`
 itself, detached, and retries the connection for up to 30 s.
+`hal daemon stop` records the shutdown in `~/.local/state/podbay/daemon.stopped`.
+The CLI and daemon honor that file until `hal daemon start` removes it.
 
 **Hanging up cancels.** The daemon watches each client connection for EOF. If the CLI is
 killed (Ctrl-C, an agent's tool timeout) while `hal say` is blocking, the daemon drops
@@ -265,7 +269,7 @@ The `speaker` task takes utterances off the queue one at a time and calls `speak
    then for each chunk: `SENTENCE` (the caption text) followed by its PCM in 200 ms
    frames. `UTT_END` at the end, then wait for `PLAYED` with that id.
    **Mac path:** each chunk is written to a temporary WAV and played with `afplay`.
-5. **Stop at any point** when `_stop_current` is set (by `hal stop`, `--interrupt`, a tap
+5. **Stop at any point** when `_stop_current` is set (by `hal silence`, `--interrupt`, a tap
    or voice on the phone, the client hanging up) or when the phone disconnects.
 
 A blocking `hal say` therefore returns when the phone has *played* the last sample (plus a
@@ -796,7 +800,7 @@ flowchart LR
   `UV_PYTHON_DOWNLOADS=never` in `mise.toml`), so there is one Python on the machine for
   this project.
 - **The Android SDK lives inside mise's install directory**, separate from any Android
-  Studio SDK, and `mise.toml` puts its `platform-tools` on `PATH`.
+  Studio SDK. The mise plugin adds `platform-tools` to `PATH` after `make sdk` installs it.
 - **The models are not pinned by hash**: `hal setup` clones tizerk/hal9000 and downloads
   the voice weights, the Piper voice and the Whisper model from Hugging Face.
 

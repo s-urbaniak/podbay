@@ -11,14 +11,15 @@ https://github.com/user-attachments/assets/ef3bb474-24ec-428d-9a4c-2e0f7c7d5824
 Works with any Android phone from 8.0 up, and with any coding agent that can run shell
 commands (Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, …).
 
-- [INSTALL.md](INSTALL.md): requirements, `make all`, agent setup, troubleshooting
+- [INSTALL.md](INSTALL.md): daemon-only setup, Android app setup, agent setup, troubleshooting
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it works, protocols, design decisions
 
 ## Setup
 
-Needs an Apple Silicon Mac with [mise](https://mise.jdx.dev) (it pins Python, uv, the JDK,
-Gradle and the Android SDK) and `brew install espeak-ng ffmpeg`, and a phone with USB
-debugging on and plugged in.
+For Mac speakers, follow the [daemon-only setup](INSTALL.md#install-the-mac-daemon-only).
+To set up the Mac and phone together, use an Apple Silicon Mac with [mise](https://mise.jdx.dev)
+and the audio dependencies from the install guide. Plug in an Android phone with USB
+debugging enabled.
 
 ```sh
 mise trust
@@ -38,7 +39,10 @@ hal listen                 # waits for your next unprompted utterance (Hal mode)
 hal hum                    # preview 12 seconds of the thinking sound on the phone
 hal play --target phone sample.wav  # audition a custom sound
 hal render in.txt out.wav  # to a file
-hal warm | stop | status
+hal warm                   # load the voice in the background
+hal silence                # stop playback and clear the queue
+hal status                 # show the daemon and phone connection
+hal daemon stop            # take this Mac offline until hal daemon start
 ```
 
 On the phone: **tap** to talk and **tap** again to send; a tap while Hal speaks cuts him off
@@ -55,7 +59,7 @@ screen); an open `hal ask` takes priority.
 The lens glows orange while Hal processes your speech. When `hal listen` receives
 your words, a quiet engine hum and occasional console chirps confirm delivery.
 The lens returns to red and the hum fades as Hal starts to reply. Speaking
-again or running `hal stop` cuts the hum off.
+again or running `hal silence` cuts the hum off.
 
 Claude Code: the `hal` skill (`~/.claude/skills/hal`) teaches the CLI and the persona.
 Only used when you ask for Hal.

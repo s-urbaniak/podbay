@@ -94,11 +94,16 @@ class Daemon:
             await self.exit
         finally:
             log.info("shutting down")
+            if self.afplay and self.afplay.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    self.afplay.terminate()
             for t in tasks:
                 t.cancel()
             if self.phone.connected:
-                await self.phone.send(ph.STATE, {"state": "gone"})
-            dns_sd.terminate()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.phone.send(ph.STATE, {"state": "gone"}), timeout=1)
+            with contextlib.suppress(ProcessLookupError):
+                dns_sd.terminate()
             ctl_srv.close()
             phone_srv.close()
             self.voice_exec.shutdown(wait=False, cancel_futures=True)
@@ -579,11 +584,13 @@ def own_socket() -> socket.socket:
 def main(launchd: bool = False) -> None:
     config.STATE.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    lock = open(config.STATE / "daemon.lock", "w")
+    lock = config.DAEMON_LOCK.open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         log.info("another daemon is running")
+        return
+    if config.DAEMON_STOPPED.exists():
         return
     ctl = launchd_socket() if launchd else own_socket()
     ctl.setblocking(False)

@@ -4,8 +4,11 @@ Talks JSON lines over the daemon's Unix socket. With the LaunchAgent installed
 (`hal install`), connecting starts the daemon; without it, the client spawns one.
 """
 import argparse
+from contextlib import suppress
+import fcntl
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -15,13 +18,17 @@ from pathlib import Path
 from . import config
 
 EXIT_OK, EXIT_ERR, EXIT_INTERRUPTED, EXIT_NO_PHONE = 0, 1, 2, 3
+STOPPED_MESSAGE = "daemon is shut down. Run `hal daemon start`."
 
 
-def _connect(start: bool = True) -> socket.socket:
+def _connect(start: bool = True, timeout: float | None = None) -> socket.socket:
     deadline = time.monotonic() + 30
     spawned = False
     while True:
+        if start and config.DAEMON_STOPPED.exists():
+            sys.exit("hal: " + STOPPED_MESSAGE)
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
         try:
             s.connect(str(config.SOCKET))
             return s
@@ -38,11 +45,14 @@ def _connect(start: bool = True) -> socket.socket:
             if time.monotonic() > deadline:
                 sys.exit("hal: daemon did not come up, see " + str(config.LOG))
             time.sleep(0.2)
+        except OSError:
+            s.close()
+            raise
 
 
-def request(req: dict, on_event=None, start: bool = True) -> dict:
+def request(req: dict, on_event=None, start: bool = True, timeout: float | None = None) -> dict:
     """Send one request; feed streamed events to on_event; return the final event."""
-    with _connect(start) as s:
+    with _connect(start, timeout) as s:
         s.sendall((json.dumps(req) + "\n").encode())
         for line in s.makefile("r", encoding="utf-8"):
             ev = json.loads(line)
@@ -125,6 +135,9 @@ def cmd_simple(op):
 
 
 def cmd_status(args) -> int:
+    if config.DAEMON_STOPPED.exists():
+        print("daemon: shutting down" if _daemon_running() else "daemon: shut down")
+        return EXIT_OK
     try:
         ev = request({"op": "status"}, start=False)
     except (FileNotFoundError, ConnectionRefusedError):
@@ -134,7 +147,72 @@ def cmd_status(args) -> int:
     return EXIT_OK
 
 
+def _daemon_running() -> bool:
+    try:
+        with config.DAEMON_LOCK.open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def cmd_daemon_start(args) -> int:
+    from . import admin
+
+    with admin.daemon_lifecycle():
+        was_stopped = config.DAEMON_STOPPED.exists()
+        started = False
+        try:
+            if not _daemon_running():
+                admin.load_agent(resume=True)
+            config.DAEMON_STOPPED.unlink(missing_ok=True)
+            status = request({"op": "status"}, timeout=30)
+            if status.get("event") != "status":
+                sys.exit("hal: could not start the daemon, see " + str(config.LOG))
+            started = True
+        except (OSError, subprocess.CalledProcessError) as exc:
+            return _finish({"event": "error", "error": f"could not start the daemon: {exc}"})
+        finally:
+            if was_stopped and not started:
+                config.DAEMON_STOPPED.touch()
+    print("daemon: running")
+    return EXIT_OK
+
+
+def _stop_detached_daemon() -> None:
+    deadline = time.monotonic() + 5
+    signalled = False
+    while _daemon_running():
+        if time.monotonic() >= deadline:
+            sys.exit("hal: the daemon did not exit, see " + str(config.LOG))
+        if not signalled:
+            with suppress(FileNotFoundError, ConnectionError, TimeoutError, ProcessLookupError):
+                status = request({"op": "status"}, start=False, timeout=1)
+                if status.get("event") == "status":
+                    os.kill(status["pid"], signal.SIGTERM)
+                    signalled = True
+        time.sleep(0.1)
+
+
+def cmd_daemon_stop(args) -> int:
+    from . import admin
+
+    with admin.daemon_lifecycle():
+        config.DAEMON_STOPPED.touch()
+        try:
+            admin.unload_agent()
+            _stop_detached_daemon()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            return _finish({"event": "error", "error": f"could not stop the daemon: {exc}"})
+    print("daemon: shut down")
+    return EXIT_OK
+
+
 def cmd_serve(args) -> int:
+    if config.DAEMON_STOPPED.exists():
+        return EXIT_OK if args.launchd else _finish({"event": "error", "error": STOPPED_MESSAGE})
     from . import daemon
     daemon.main(launchd=args.launchd)
     return EXIT_OK
@@ -186,8 +264,14 @@ def main(argv: list[str] | None = None) -> None:
 
     add("hum", cmd_simple("hum"), "preview the thinking sound on the phone for 12 seconds")
     add("warm", cmd_simple("warm"), "load the voice in the background")
-    add("stop", cmd_simple("stop"), "silence Hal and clear the queue")
+    add("silence", cmd_simple("stop"), "stop playback and clear the queue")
+    add("stop", cmd_simple("stop"), "alias for silence")
     add("status", cmd_status, "show daemon, models, phone and queue")
+
+    sp = sub.add_parser("daemon", help="start or shut down the daemon on this Mac")
+    daemon = sp.add_subparsers(dest="action", required=True)
+    daemon.add_parser("start", help="bring this Mac online").set_defaults(fn=cmd_daemon_start)
+    daemon.add_parser("stop", help="shut down and pause automatic startup").set_defaults(fn=cmd_daemon_stop)
 
     sp = add("serve", cmd_serve, "run the daemon (launchd does this)")
     sp.add_argument("--launchd", action="store_true", help="take the control socket from launchd")

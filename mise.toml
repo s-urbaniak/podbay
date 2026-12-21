@@ -12,5 +12,3 @@ android-sdk = "24.0"   # Android command-line tools (sdkmanager); sets ANDROID_H
 # uv uses mise's Python and never downloads its own
 UV_PYTHON_PREFERENCE = "only-system"
 UV_PYTHON_DOWNLOADS = "never"
-# adb, from the platform-tools that `make sdk` installs into mise's ANDROID_HOME
-_.path = { path = ["{{ env.ANDROID_HOME }}/platform-tools"], tools = true }  # after the tools set ANDROID_HOME

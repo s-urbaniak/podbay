@@ -11,6 +11,8 @@ CONFIG_DIR = HOME / ".config/podbay"
 
 SOCKET = Path(os.environ.get("HAL_SOCKET", STATE / "hal.sock"))
 LOG = STATE / "daemon.log"
+DAEMON_LOCK = STATE / "daemon.lock"
+DAEMON_STOPPED = STATE / "daemon.stopped"
 CONFIG_FILE = CONFIG_DIR / "config.env"
 TOKEN_FILE = CONFIG_DIR / "token"
 
