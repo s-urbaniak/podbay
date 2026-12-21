@@ -34,6 +34,8 @@ DEFAULTS = {
     "HAL_IDLE_MINUTES": "15",          # daemon exits this long after the last client left
     "HAL_MODEL_IDLE_MINUTES": "15",    # each model unloads this long after its last use
     "HAL_PORT": "7979",                # phone link (USB via adb reverse, Wi-Fi via Bonjour)
+    "HAL_HUM": "on",                   # loop the ship's hum on the phone while Hal is "thinking"
+    "HAL_HUM_FILE": "",                # optional WAV to use as the hum instead of the synthesized one
     "ANDROID_HOME": "",                # SDK with platform-tools/adb; mise sets it, `hal install` records it
     "ANDROID_SERIAL": "",              # which phone `hal pair` uses when several are plugged in
 }

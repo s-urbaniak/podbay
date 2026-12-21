@@ -22,7 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, phone as ph
+import numpy as np
+
+from . import config, hum, phone as ph
 from .ears import Ears
 from .voice import RATE, Voice, chunks
 
@@ -35,6 +37,7 @@ class Utt:
     text: str
     session: str
     target: str
+    pcm: np.ndarray | None = None     # pre-rendered 24 kHz mono, no TTS
     done: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     cancelled: bool = False
 
@@ -68,6 +71,8 @@ class Daemon:
         self.mic_open = False
         self.ears_open = False     # last value told to the phone: is anyone listening?
         self.played: dict[int, asyncio.Future] = {}
+        self.hum_task: asyncio.Task | None = None
+        self.hum_fade = asyncio.Event()
         self.phone = ph.PhoneLink(self.on_phone_frame)
         self.phone.on_connect = self.on_phone_connect
         self.adb = ph.AdbWatcher(self.port)
@@ -170,14 +175,42 @@ class Daemon:
             return {"event": "error", "error": "phone not connected", "code": "no_phone"}
         utt = Utt(next(self.ids), req["text"], req.get("session") or "?", req.get("target", "auto"))
         self.warm_voice()
+        return await self.enqueue(utt, req.get("bg", False))
+
+    async def enqueue(self, utt: Utt, background: bool = False) -> dict:
         await self.queue.put(utt)
-        if req.get("bg"):
+        if background:
             return {"event": "queued", "id": utt.id}
         try:
             return await asyncio.shield(utt.done)
         except asyncio.CancelledError:   # client hung up: drop this utterance
             await self.cancel(utt)
             raise
+
+    async def op_play(self, req: dict, emit) -> dict:
+        """Play audio files (WAV/MP3/...) through the normal channel, no TTS."""
+        import soundfile as sf
+        from scipy.signal import resample_poly
+        parts = []
+        for f in req["files"]:
+            data, rate = sf.read(f, dtype="float32", always_2d=False)
+            if data.ndim > 1:
+                data = data.mean(axis=1)
+            if rate != RATE:
+                data = resample_poly(data, RATE, rate)
+            parts.append(data)
+        wav = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+        peak = float(np.max(np.abs(wav))) if wav.size else 0.0
+        if peak > 0:
+            wav = wav / peak * 0.9
+        pcm = (np.clip(wav, -1, 1) * 32767).astype(np.int16)
+        utt = Utt(next(self.ids), " ".join(Path(f).name for f in req["files"]),
+                  req.get("session") or "?", req.get("target", "auto"), pcm=pcm)
+        return await self.enqueue(utt, req.get("bg", False))
+
+    async def op_hum(self, req: dict, emit) -> dict:
+        pcm = await asyncio.to_thread(hum.preview)
+        return await self.enqueue(Utt(next(self.ids), "", self.floor or "podbay", "phone", pcm=pcm))
 
     async def op_ask(self, req: dict, emit) -> dict:
         if not await self.wait_phone():
@@ -248,6 +281,7 @@ class Daemon:
 
     async def op_stop(self, req: dict, emit) -> dict:
         await self.interrupt()
+        await self.phone.send(ph.STATE, {"state": "awaiting" if self.ask else "idle"})
         return {"event": "done"}
 
     async def op_status(self, req: dict, emit) -> dict:
@@ -283,6 +317,8 @@ class Daemon:
                 await self.speak(utt)
             except Exception as exc:
                 log.exception("speaking failed")
+                await self.hum_stop()
+                await self.phone.send(ph.STATE, {"state": "idle"})
                 utt.finish("error", error=repr(exc))
             finally:
                 self.current = None
@@ -298,21 +334,36 @@ class Daemon:
             await self.phone.send(ph.FLOOR, {"session": utt.session})
         # submit every chunk now: the single voice thread renders them in order,
         # so chunk n+1 renders while chunk n plays
-        texts = chunks(utt.text)
-        renders = [loop.run_in_executor(self.voice_exec, self.voice.render, t) for t in texts]
+        if utt.pcm is not None:
+            texts = [utt.text]
+            ready = loop.create_future()
+            ready.set_result(utt.pcm)
+            renders = [ready]
+        else:
+            texts = chunks(utt.text)
+            renders = [loop.run_in_executor(self.voice_exec, self.voice.render, t) for t in texts]
         if to_phone:
-            if not self.voice.loaded:
+            if utt.pcm is None and not self.voice.loaded:
                 await self.phone.send(ph.STATE, {"state": "thinking"})
             await self.phone.send(ph.WAKE)
             played = self.played[utt.id] = loop.create_future()
-            await self.phone.send(ph.UTT_START, {"id": utt.id, "rate": RATE})
         try:
-            for text, fut in zip(texts, renders):
+            for index, (text, fut) in enumerate(zip(texts, renders)):
                 pcm = await self._unless_stopped(fut)
                 if pcm is None:
                     break
+                if index == 0:
+                    # UTT_START cools the lens. Stay orange through voice synthesis.
+                    await self.hum_stop(fade=True)
+                    if self._stop_current.is_set():
+                        break
+                    if to_phone:
+                        await self.phone.send(ph.UTT_START, {"id": utt.id, "rate": RATE})
+                    else:
+                        await self.phone.send(ph.STATE, {"state": "idle"})
                 if to_phone:
-                    await self.phone.send(ph.SENTENCE, {"id": utt.id, "text": text})
+                    if text:
+                        await self.phone.send(ph.SENTENCE, {"id": utt.id, "text": text})
                     if not await self.phone.send_pcm(pcm.tobytes()):
                         return utt.finish("interrupted", reason="phone disconnected")
                 else:
@@ -321,7 +372,8 @@ class Daemon:
                     break
             if to_phone and not self._stop_current.is_set():
                 await self.phone.send(ph.UTT_END, {"id": utt.id})
-                await self._unless_stopped(played, disconnect_ends=True)
+                if not await self._unless_stopped(played, disconnect_ends=True):
+                    return utt.finish("interrupted")
         finally:
             for f in renders:
                 f.cancel()
@@ -365,11 +417,14 @@ class Daemon:
 
     async def stop_current(self) -> None:
         self._stop_current.set()
+        await self.hum_stop()
         if self.afplay and self.afplay.returncode is None:
             self.afplay.terminate()
         await self.phone.send(ph.STOP)
+        await self.phone.send(ph.STATE, {"state": "idle"})
 
     async def interrupt(self) -> None:
+        await self.hum_stop()
         while not self.queue.empty():
             u = self.queue.get_nowait()
             u.cancelled = True
@@ -377,9 +432,61 @@ class Daemon:
         if self.current:
             await self.stop_current()
 
+    # ---------------------------------------------------------------- the ship's hum
+
+    def hum_start(self) -> None:
+        """Loop the pre-rendered hum on the phone while a session is thinking."""
+        if config.settings()["HAL_HUM"] != "on" or not self.phone.connected or self.current:
+            return
+        if self.hum_task and not self.hum_task.done():
+            return
+        self.hum_fade.clear()
+        self.hum_task = asyncio.create_task(self._hum_loop())
+
+    async def hum_stop(self, *, fade: bool = False) -> None:
+        task = self.hum_task
+        if not task or task.done():
+            return
+        if fade:
+            self.hum_fade.set()
+        else:
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        if not fade:
+            await self.phone.send(ph.STOP)
+
+    async def _hum_loop(self) -> None:
+        try:
+            pcm = await asyncio.to_thread(hum.render)
+            if not pcm.size or self.hum_fade.is_set():
+                return
+            # Android queues PCM without backpressure. Stay about 200 ms ahead
+            # of the playhead, then append a short fade before the first word.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() - 0.2
+            chunk = RATE // 10
+            samples = hum.fade_in(pcm)
+            while True:
+                for i in range(0, samples.size, chunk):
+                    block = samples[i:i + chunk]
+                    if self.hum_fade.is_set():
+                        tail = block * np.linspace(1, 0, block.size)
+                        await self.phone.send_pcm(tail.astype(np.int16).tobytes())
+                        return
+                    if not await self.phone.send_pcm(block.tobytes()):
+                        return
+                    deadline = max(deadline + block.size / RATE, loop.time() - 0.2)
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self.hum_fade.wait(), deadline - loop.time())
+                samples = pcm
+        except Exception:
+            log.exception("hum playback failed")
+
     # ---------------------------------------------------------------- phone events
 
     async def on_phone_connect(self) -> None:
+        await self.hum_stop()
         if self.floor:
             await self.phone.send(ph.FLOOR, {"session": self.floor})
         await self.phone.send(ph.STATE, {"state": "awaiting" if self.ask else "idle"})
@@ -396,6 +503,7 @@ class Daemon:
             await self.interrupt()
         elif ftype == ph.MIC_START:
             self.mic, self.mic_open = bytearray(), True
+            await self.hum_stop()   # you are talking now: the ship falls silent
             if self.current:  # talking over Hal silences Hal
                 await self.interrupt()
             self.ears_used = time.monotonic()
@@ -414,9 +522,11 @@ class Daemon:
     async def route(self, text: str) -> None:
         state = "awaiting" if self.ask else "idle"
         if not text:
+            await self.hum_stop()
             await self.phone.send(ph.STATE, {"state": state})
             return
         log.info("heard: %s", text)
+        thinking = False
         if self.ask and not self.ask.done():
             self.ask.set_result(text)
             dest = self.floor
@@ -424,15 +534,23 @@ class Daemon:
             waiting = [s for s, fs in self.listeners.items() if fs]
             dest = self.floor if self.floor in self.listeners else (waiting[-1] if waiting else None)
             if dest is None:
+                await self.hum_stop()
                 await self.phone.send(ph.USER_TEXT, {"text": text, "to": None})
                 await self.phone.send(ph.STATE, {"state": "idle"})
                 return
             if self.listeners.get(dest):
                 self.listeners[dest].pop(0).set_result(text)
+                # a listener got the words: the lens pulses (and the ship hums) from
+                # recognition until the session speaks again (UTT_START resets the phone)
+                thinking = True
             else:
                 self.inbox.setdefault(dest, []).append(text)
         await self.phone.send(ph.USER_TEXT, {"text": text, "to": dest})
-        await self.phone.send(ph.STATE, {"state": "idle"})
+        await self.phone.send(ph.STATE, {"state": "thinking" if thinking else state})
+        if thinking:
+            self.hum_start()
+        else:
+            await self.hum_stop()
 
 
 # -------------------------------------------------------------------- startup

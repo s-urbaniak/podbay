@@ -35,6 +35,8 @@ hal say --bg "..."         # queue and return
 hal say --interrupt "..."  # clear the queue and cut in
 hal ask "Shall I proceed?" # speaks, waits for your spoken answer, prints it
 hal listen                 # waits for your next unprompted utterance (Hal mode)
+hal hum                    # preview 12 seconds of the thinking sound on the phone
+hal play --target phone sample.wav  # audition a custom sound
 hal render in.txt out.wav  # to a file
 hal warm | stop | status
 ```
@@ -49,6 +51,11 @@ open. **Double-tap** toggles subtitles, which scroll upward in step with the voi
 Hands-free hears the whole room, other people included; switch it off when the house is busy.
 Unprompted speech goes to the session Hal last spoke for (shown at the bottom of the
 screen); an open `hal ask` takes priority.
+
+The lens glows orange while Hal processes your speech. When `hal listen` receives
+your words, a quiet engine hum and occasional console chirps confirm delivery.
+The lens returns to red and the hum fades as Hal starts to reply. Speaking
+again or running `hal stop` cuts the hum off.
 
 Claude Code: the `hal` skill (`~/.claude/skills/hal`) teaches the CLI and the persona.
 Only used when you ask for Hal.
@@ -74,6 +81,8 @@ behind a "thinking" lens). Log: `~/.local/state/podbay/daemon.log`.
 | `HAL_STT_LANG` | `en` | or `auto` |
 | `HAL_IDLE_MINUTES` / `HAL_MODEL_IDLE_MINUTES` | `15` / `15` | |
 | `HAL_PORT` | `7979` | phone link |
+| `HAL_HUM` | `on` | set to `off` to silence thinking sounds |
+| `HAL_HUM_FILE` | | optional path to a custom WAV loop |
 
 Models live in `~/.local/share/podbay`, rendered sentences in `~/Library/Caches/podbay`
 (delete freely). Both voices are trained on film audio: read

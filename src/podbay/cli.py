@@ -90,6 +90,12 @@ def cmd_ask(args) -> int:
     return _finish(ev)
 
 
+def cmd_play(args) -> int:
+    req = {"op": "play", "files": [str(Path(f).resolve()) for f in args.files],
+           "session": _session(args), "bg": args.bg, "target": args.target}
+    return _finish(request(req))
+
+
 def cmd_listen(args) -> int:
     ev = request({"op": "listen", "session": _session(args), "timeout": args.timeout})
     if ev.get("event") == "utterance":
@@ -166,6 +172,11 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--timeout", type=float, default=300, help="seconds to wait for the answer")
     session_and_target(sp)
 
+    sp = add("play", cmd_play, "play audio files through Hal's channel (phone or Mac), no TTS")
+    sp.add_argument("files", nargs="+", help="WAV/MP3/... files, played in order")
+    sp.add_argument("--bg", action="store_true", help="return once queued")
+    session_and_target(sp)
+
     sp = add("listen", cmd_listen, "wait for one unprompted utterance routed to this session, print it")
     sp.add_argument("--session")
     sp.add_argument("--timeout", type=float, default=0, help="seconds (0: forever)")
@@ -173,6 +184,7 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("render", cmd_render, "render text files to WAV files, no playback")
     sp.add_argument("pairs", nargs="+", metavar="IN.txt OUT.wav")
 
+    add("hum", cmd_simple("hum"), "preview the thinking sound on the phone for 12 seconds")
     add("warm", cmd_simple("warm"), "load the voice in the background")
     add("stop", cmd_simple("stop"), "silence Hal and clear the queue")
     add("status", cmd_status, "show daemon, models, phone and queue")

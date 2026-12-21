@@ -38,6 +38,7 @@ class LensView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var level = 0f      // smoothed loudness
     private var life = 0f       // 0 dead eye .. 1 awake
+    private var heat = 0f       // amber glow while processing
     private val start = SystemClock.uptimeMillis()
 
     private val userPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -80,8 +81,13 @@ class LensView(ctx: Context) : View(ctx) {
         life += ((if (Hal.connected) 1f else 0f) - life) * 0.04f
         val boosted = min(level * 2.6f, 1f)
         val breathe = cssPulse(((t / 8.0) % 1.0).toFloat())
-        val extra = when (Hal.remoteState) {
-            "thinking" -> 0.18f + 0.14f * sin(t * 2 * PI / 1.2).toFloat()
+        val state = Hal.remoteState
+        val thinking = Hal.connected && !Hal.listening && state == "thinking"
+        val pulse = 0.5f + 0.5f * sin(t * 2 * PI / 1.65).toFloat()
+        val targetHeat = if (thinking) 0.78f + 0.22f * pulse else 0f
+        heat += (targetHeat - heat) * 0.12f
+        val extra = when (state) {
+            "thinking" -> heat * 0.68f
             "awaiting" -> 0.22f + 0.10f * sin(t * 2 * PI / 2.4).toFloat()
             else -> 0f
         }
@@ -179,7 +185,19 @@ class LensView(ctx: Context) : View(ctx) {
                 a(0xFFDD290B.toInt(), (0.26f + i * 0.10f) * life), Color.TRANSPARENT),
             floatArrayOf(0f, 0.24f, 0.58f, 1f)))
 
-        val hotR = r * (0.060f + i * 0.060f)
+        // Spread the orange glow under the glass, leaving a deep red outer edge.
+        // Driven by state so the lens stays bright even with the hum disabled.
+        if (heat > 0.01f) {
+            val glowR = cav * (0.45f + heat * 0.30f)
+            val strength = heat * life
+            circle(c, cx, cy, glowR, radial(cx, cy, glowR,
+                intArrayOf(a(0xFFFFF19A.toInt(), strength), a(0xFFFFAD26.toInt(), strength),
+                    a(0xFFFF7606.toInt(), strength), a(0xFFFF4800.toInt(), strength * 0.72f),
+                    0x00FF3000),
+                floatArrayOf(0f, 0.17f, 0.43f, 0.67f, 1f)))
+        }
+
+        val hotR = r * (0.060f + i * 0.060f + heat * 0.024f)
         circle(c, cx, cy, hotR, radial(cx, cy, hotR,
             intArrayOf(a(0xFFFFF7B8.toInt(), life), a(0xFFFFC964.toInt(), life), a(0xFFFF6524.toInt(), life),
                 a(0xFFDA2608.toInt(), 0.44f * life), Color.TRANSPARENT),
